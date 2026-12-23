@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-cream: #faf8f5;
+  --color-stone-soft: #f3efe9;
+  --color-stone-warm: #e8e1d7;
+  --color-hairline: #e4ddd3;
+  --color-ink: #1f2421;
+  --color-ink-muted: #5c635d;
+  --color-sage: #2e4f40;
+  --color-sage-dark: #213a2f;
+  --color-sage-light: #e7eee9;
+  --color-champagne: #c49a7a;
+  --color-blush: #f2e5de;
+
+  --font-serif: var(--font-cormorant), Georgia, serif;
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f3efe9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cdc4b8;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b5aa9b;
+}
+
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.4s ease-out both;
+}
