@@ -37,7 +37,7 @@ function ForgotPasswordForm() {
     const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
       targetEmail,
       {
-        redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+        redirectTo: `${window.location.origin}/reset-password`,
       }
     );
 

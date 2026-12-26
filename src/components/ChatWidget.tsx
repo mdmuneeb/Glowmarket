@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   Sparkles,
   X,
@@ -9,8 +10,14 @@ import {
   RotateCcw,
   ArrowUpRight,
   Loader2,
+  ShoppingBag,
+  CheckCircle2,
+  AlertCircle,
+  Undo2,
+  LogIn,
 } from "lucide-react";
 import { formatPrice } from "@/lib/format";
+import { useCart } from "@/components/CartContext";
 
 interface RecommendedProduct {
   id: string;
@@ -22,17 +29,44 @@ interface RecommendedProduct {
   stock: number;
 }
 
+interface AddedCartActionItem {
+  productId: string;
+  name: string;
+  slug: string;
+  quantityAdded: number;
+  previousQuantity: number;
+  newQuantity: number;
+  price_cents: number;
+  image_url: string | null;
+}
+
+interface FailedCartActionItem {
+  identifier: string;
+  reason: string;
+}
+
+interface CartActionResult {
+  added: AddedCartActionItem[];
+  failed: FailedCartActionItem[];
+  itemCount?: number;
+  subtotalCents?: number;
+}
+
 interface ChatMessage {
+  id: string;
   role: "user" | "assistant";
   content: string;
   recommendedProducts?: RecommendedProduct[];
+  cartAction?: CartActionResult | null;
+  requiresAuth?: boolean;
+  undone?: boolean;
 }
 
 const STARTER_PROMPTS = [
   "Build me a simple routine for oily skin",
   "Which products are best for dry, sensitive skin?",
+  "Add a gentle cleanser and moisturizer to my bag",
   "What do you have under $50?",
-  "Do you offer free shipping?",
 ];
 
 function renderFormattedText(text: string) {
@@ -64,18 +98,24 @@ function renderFormattedText(text: string) {
 }
 
 const INITIAL_MESSAGE: ChatMessage = {
+  id: "welcome",
   role: "assistant",
   content:
-    "Hi! I’m **Lumi**, your Glowmarket skincare concierge. Tell me your skin type, goals, or budget and I’ll recommend products directly from our live catalog.",
+    "Hi! I’m **Lumi**, your Glowmarket skincare concierge. Tell me your skin goals, ask for a routine, or ask me to **add products straight to your bag**.",
 };
 
 export function ChatWidget() {
+  const pathname = usePathname();
+  const { refreshCart, setDrawerOpen } = useCart();
+
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_MESSAGE]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [undoingId, setUndoingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -85,12 +125,15 @@ export function ChatWidget() {
 
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || sending) return;
+    if (!text || sendingRef.current) return;
 
-    const nextMessages: ChatMessage[] = [
-      ...messages,
-      { role: "user", content: text },
-    ];
+    sendingRef.current = true;
+    const userMsg: ChatMessage = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      content: text,
+    };
+    const nextMessages: ChatMessage[] = [...messages, userMsg];
     setMessages(nextMessages);
     setInput("");
     setError(null);
@@ -112,19 +155,61 @@ export function ChatWidget() {
       if (!res.ok) {
         setError(data.error ?? "Unable to get a response right now.");
       } else {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: data.reply,
-            recommendedProducts: data.recommendedProducts ?? [],
-          },
-        ]);
+        const cartAction: CartActionResult | null = data.cartAction ?? null;
+        const assistantMsg: ChatMessage = {
+          id: `assistant-${Date.now()}`,
+          role: "assistant",
+          content: data.reply,
+          recommendedProducts: data.recommendedProducts ?? [],
+          cartAction,
+          requiresAuth: Boolean(data.requiresAuth),
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+
+        if (cartAction && cartAction.added.length > 0) {
+          await refreshCart();
+          setDrawerOpen(true);
+        }
       }
     } catch {
       setError("Network error while reaching the AI assistant.");
     } finally {
+      sendingRef.current = false;
       setSending(false);
+    }
+  };
+
+  const handleUndo = async (messageId: string, items: AddedCartActionItem[]) => {
+    if (undoingId) return;
+    setUndoingId(messageId);
+    setError(null);
+
+    try {
+      for (const item of items) {
+        if (item.previousQuantity <= 0) {
+          await fetch(`/api/cart?productId=${encodeURIComponent(item.productId)}`, {
+            method: "DELETE",
+          });
+        } else {
+          await fetch("/api/cart", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              productId: item.productId,
+              quantity: item.previousQuantity,
+            }),
+          });
+        }
+      }
+
+      await refreshCart();
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, undone: true } : m))
+      );
+    } catch {
+      setError("Could not undo the cart update. Please adjust it in your bag.");
+    } finally {
+      setUndoingId(null);
     }
   };
 
@@ -133,6 +218,8 @@ export function ChatWidget() {
     setError(null);
     setInput("");
   };
+
+  const loginHref = `/login?next=${encodeURIComponent(pathname || "/shop")}`;
 
   return (
     <>
@@ -151,7 +238,7 @@ export function ChatWidget() {
       {open && (
         <section
           aria-label="Glowmarket AI Skincare Assistant"
-          className="fixed bottom-5 right-5 z-50 flex h-[540px] max-h-[82vh] w-[calc(100vw-2.5rem)] max-w-[390px] flex-col overflow-hidden rounded-3xl border border-hairline bg-cream shadow-2xl shadow-ink/20 animate-fade-in-up"
+          className="fixed bottom-5 right-5 z-40 flex h-[540px] max-h-[82vh] w-[calc(100vw-2.5rem)] max-w-[390px] flex-col overflow-hidden rounded-3xl border border-hairline bg-cream shadow-2xl shadow-ink/20 animate-fade-in-up"
         >
           {/* Header */}
           <div className="flex items-center justify-between bg-sage px-5 py-4 text-cream">
@@ -164,7 +251,7 @@ export function ChatWidget() {
                   Lumi Skincare AI
                 </h2>
                 <p className="text-[11px] text-cream/80">
-                  Powered by OpenRouter · Live catalog context
+                  Powered by OpenRouter · Can add items to bag
                 </p>
               </div>
             </div>
@@ -193,9 +280,9 @@ export function ChatWidget() {
             ref={scrollRef}
             className="flex-1 space-y-4 overflow-y-auto px-4 py-4"
           >
-            {messages.map((msg, idx) => (
+            {messages.map((msg) => (
               <div
-                key={idx}
+                key={msg.id}
                 className={`flex flex-col ${
                   msg.role === "user" ? "items-end" : "items-start"
                 }`}
@@ -212,6 +299,144 @@ export function ChatWidget() {
                     : msg.content}
                 </div>
 
+                {/* Guest Sign-In Action Card */}
+                {msg.requiresAuth && (
+                  <div className="mt-2 w-full max-w-[92%] rounded-2xl border border-hairline bg-white p-3">
+                    <p className="text-xs text-ink-muted">
+                      Sign in to save items directly to your Glowmarket bag.
+                    </p>
+                    <Link
+                      href={loginHref}
+                      onClick={() => setOpen(false)}
+                      className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-sage px-4 py-2 text-xs font-semibold text-white transition hover:bg-sage-dark"
+                    >
+                      <LogIn size={14} />
+                      Sign in to add
+                    </Link>
+                  </div>
+                )}
+
+                {/* Cart Action Summary Card */}
+                {msg.cartAction &&
+                  (msg.cartAction.added.length > 0 ||
+                    msg.cartAction.failed.length > 0) && (
+                    <div className="mt-2 w-full max-w-[92%] rounded-2xl border border-sage/30 bg-white p-3 shadow-sm">
+                      {msg.cartAction.added.length > 0 && (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sage-dark">
+                              <CheckCircle2 size={14} className="text-sage" />
+                              {msg.undone
+                                ? "Action undone"
+                                : `Added ${msg.cartAction.added.reduce(
+                                    (s, a) => s + a.quantityAdded,
+                                    0
+                                  )} item${
+                                    msg.cartAction.added.reduce(
+                                      (s, a) => s + a.quantityAdded,
+                                      0
+                                    ) === 1
+                                      ? ""
+                                      : "s"
+                                  } to bag`}
+                            </span>
+                            {typeof msg.cartAction.subtotalCents === "number" &&
+                              !msg.undone && (
+                                <span className="text-[11px] font-medium text-ink-muted">
+                                  Bag: {formatPrice(msg.cartAction.subtotalCents)}
+                                </span>
+                              )}
+                          </div>
+
+                          <ul
+                            className={`mt-2 space-y-1.5 ${
+                              msg.undone ? "opacity-50 line-through" : ""
+                            }`}
+                          >
+                            {msg.cartAction.added.map((item) => (
+                              <li
+                                key={item.productId}
+                                className="flex items-center gap-2.5 rounded-xl bg-cream/60 p-1.5"
+                              >
+                                <img
+                                  src={
+                                    item.image_url ||
+                                    "/images/products/cleanser-gel.jpg"
+                                  }
+                                  alt={item.name}
+                                  className="h-9 w-9 rounded-lg object-cover"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-xs font-semibold text-ink">
+                                    {item.name}
+                                  </p>
+                                  <p className="text-[11px] text-ink-muted">
+                                    Qty +{item.quantityAdded} ·{" "}
+                                    {formatPrice(item.price_cents)} each
+                                  </p>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+
+                          <div className="mt-2.5 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDrawerOpen(true)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-sage px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sage-dark"
+                            >
+                              <ShoppingBag size={13} />
+                              View Bag
+                            </button>
+                            {!msg.undone && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUndo(msg.id, msg.cartAction!.added)
+                                }
+                                disabled={undoingId === msg.id}
+                                className="inline-flex items-center justify-center gap-1 rounded-full border border-hairline bg-cream px-3 py-1.5 text-xs font-medium text-ink-muted transition hover:border-sage hover:text-ink disabled:opacity-50"
+                              >
+                                {undoingId === msg.id ? (
+                                  <Loader2 size={12} className="animate-spin" />
+                                ) : (
+                                  <Undo2 size={12} />
+                                )}
+                                Undo
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+
+                      {msg.cartAction.failed.length > 0 && (
+                        <div
+                          className={`${
+                            msg.cartAction.added.length > 0
+                              ? "mt-2.5 border-t border-hairline pt-2"
+                              : ""
+                          } space-y-1`}
+                        >
+                          {msg.cartAction.failed.map((fail, fIdx) => (
+                            <p
+                              key={`${fail.identifier}-${fIdx}`}
+                              className="flex items-start gap-1.5 text-[11px] text-[#7f2d2d]"
+                            >
+                              <AlertCircle
+                                size={13}
+                                className="mt-0.5 shrink-0"
+                              />
+                              <span>
+                                <strong>{fail.identifier}:</strong> {fail.reason}
+                              </span>
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {/* Recommended Product Cards */}
                 {msg.recommendedProducts &&
                   msg.recommendedProducts.length > 0 && (
                     <div className="mt-2 flex w-full max-w-[92%] flex-col gap-2">
@@ -265,7 +490,7 @@ export function ChatWidget() {
             )}
 
             {sending && (
-              <div className="flex items-center gap-2 rounded-2xl border border-hairline bg-white px-4 py-2.5 text-xs text-ink-muted w-fit">
+              <div className="flex w-fit items-center gap-2 rounded-2xl border border-hairline bg-white px-4 py-2.5 text-xs text-ink-muted">
                 <Loader2 size={14} className="animate-spin text-sage" />
                 Lumi is checking the catalog…
               </div>
@@ -291,7 +516,7 @@ export function ChatWidget() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about routines, ingredients, prices…"
+                placeholder="Ask or say “add these to my bag”…"
                 className="flex-1 bg-transparent text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none"
                 disabled={sending}
               />
