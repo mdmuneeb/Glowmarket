@@ -11,6 +11,7 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next") || "/";
+  const resetSuccess = searchParams.get("reset") === "success";
   const { refreshCart } = useCart();
 
   const [email, setEmail] = useState("");
@@ -58,6 +59,13 @@ function LoginForm() {
           Access your saved bag, order history, and checkout.
         </p>
 
+        {resetSuccess && (
+          <div className="mt-5 rounded-xl border border-sage/30 bg-sage/10 px-4 py-2.5 text-xs font-medium text-sage-dark">
+            Your password has been updated. Please sign in with your new
+            password.
+          </div>
+        )}
+
         {error && (
           <div className="mt-5 rounded-xl border border-[#e3baba] bg-[#fff5f5] px-4 py-2.5 text-xs text-[#7f2d2d]">
             {error}
@@ -80,9 +88,17 @@ function LoginForm() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Password
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                Password
+              </label>
+              <Link
+                href="/forgot-password"
+                className="text-xs font-semibold text-sage hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <input
               type="password"
               required
